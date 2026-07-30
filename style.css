@@ -32,62 +32,6 @@ body {
   color: var(--text);
 }
 
-/* 로그인 화면 */
-.login-view {
-  min-height: 100vh;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 1.5rem;
-}
-
-.login-card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 2rem;
-  width: 100%;
-  max-width: 360px;
-  display: flex;
-  flex-direction: column;
-  gap: 0.85rem;
-}
-
-.login-card h1 {
-  margin: 0;
-  font-size: 1.4rem;
-  text-align: center;
-}
-
-.login-desc {
-  margin: 0 0 0.5rem;
-  text-align: center;
-  color: var(--text-muted);
-  font-size: 0.88rem;
-}
-
-.login-card label {
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-  font-size: 0.85rem;
-  color: var(--text-muted);
-}
-
-.login-error {
-  margin: 0;
-  padding: 0.6rem 0.75rem;
-  border-radius: 6px;
-  background: rgba(214, 69, 69, 0.12);
-  color: var(--danger);
-  font-size: 0.85rem;
-}
-
-.login-card button {
-  margin-top: 0.35rem;
-  padding: 0.65rem;
-}
-
 .app-header {
   background: var(--surface);
   border-bottom: 1px solid var(--border);
@@ -322,4 +266,94 @@ tr:last-child td { border-bottom: none; }
 .toast-error {
   background: var(--danger);
   color: #fff;
+}
+
+/* 엑셀 가져오기 */
+.hint-block {
+  margin: 0 0 1rem;
+  line-height: 1.6;
+}
+
+.import-box {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1.25rem;
+  margin-bottom: 1.5rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.25rem;
+  align-items: end;
+}
+
+.file-label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+.file-label input[type="file"] {
+  padding: 0.45rem;
+  cursor: pointer;
+}
+
+#sheet-picker label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+#import-result h3 {
+  font-size: 0.95rem;
+  margin: 1.5rem 0 0.6rem;
+}
+
+#import-result h3:first-child {
+  margin-top: 0;
+}
+
+.muted {
+  color: var(--text-muted);
+  font-weight: 400;
+  font-size: 0.85rem;
+}
+
+.ok {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.warn-list {
+  margin: 1rem 0 0;
+  padding: 0.9rem 1rem 0.9rem 2.2rem;
+  background: rgba(214, 69, 69, 0.08);
+  border: 1px solid rgba(214, 69, 69, 0.25);
+  border-radius: var(--radius);
+  font-size: 0.86rem;
+  line-height: 1.7;
+  color: var(--text);
+}
+
+.warn-list code {
+  background: var(--bg);
+  padding: 0.1rem 0.35rem;
+  border-radius: 4px;
+  font-size: 0.85em;
+}
+
+.import-actions {
+  margin-top: 1.25rem;
+  margin-bottom: 0.5rem;
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+button:disabled:hover {
+  background: var(--accent);
 }
