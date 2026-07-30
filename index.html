@@ -7,175 +7,208 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header class="app-header">
-  <h1>근태현황표</h1>
-  <nav class="tabs">
-    <button class="tab-btn active" data-tab="daily">일별 입력</button>
-    <button class="tab-btn" data-tab="records">근태 기록</button>
-    <button class="tab-btn" data-tab="summary">월별 집계</button>
-    <button class="tab-btn" data-tab="employees">직원 관리</button>
-  </nav>
-</header>
 
-<main>
-  <!-- 일별 입력 -->
-  <section id="daily" class="tab-panel active">
-    <h2>근태 입력</h2>
-    <form id="record-form" class="record-form">
-      <input type="hidden" id="record-id">
-      <div class="form-row">
+<!-- 로그인 화면 -->
+<div id="login-view" class="login-view">
+  <form id="login-form" class="login-card">
+    <h1>근태현황표</h1>
+    <p class="login-desc">등록된 계정으로 로그인해주세요.</p>
+    <label>이메일
+      <input type="email" id="login-email" autocomplete="username" required>
+    </label>
+    <label>비밀번호
+      <input type="password" id="login-password" autocomplete="current-password" required>
+    </label>
+    <p id="login-error" class="login-error hidden"></p>
+    <button type="submit" id="login-btn">로그인</button>
+  </form>
+</div>
+
+<!-- 앱 본문 -->
+<div id="app-view" class="hidden">
+  <header class="app-header">
+    <div class="header-top">
+      <h1>근태현황표</h1>
+      <div class="header-user">
+        <span id="user-email"></span>
+        <button type="button" id="logout-btn" class="secondary">로그아웃</button>
+      </div>
+    </div>
+    <nav class="tabs">
+      <button class="tab-btn active" data-tab="daily">일별 입력</button>
+      <button class="tab-btn" data-tab="records">근태 기록</button>
+      <button class="tab-btn" data-tab="summary">월별 집계</button>
+      <button class="tab-btn" data-tab="employees">직원 관리</button>
+    </nav>
+  </header>
+
+  <main>
+    <!-- 일별 입력 -->
+    <section id="daily" class="tab-panel active">
+      <h2>근태 입력</h2>
+      <form id="record-form" class="record-form">
+        <input type="hidden" id="record-id">
+        <div class="form-row">
+          <label>직원
+            <select id="f-employee" required></select>
+          </label>
+          <label>날짜
+            <input type="date" id="f-date" required>
+          </label>
+          <label>근태 상태
+            <select id="f-status" required>
+              <option value="정상출근">정상출근</option>
+              <option value="지각">지각</option>
+              <option value="조퇴">조퇴</option>
+              <option value="결근">결근</option>
+              <option value="휴가">휴가</option>
+              <option value="재택근무">재택근무</option>
+              <option value="출장">출장</option>
+            </select>
+          </label>
+        </div>
+        <div class="form-row">
+          <label>출근 시간
+            <input type="time" id="f-checkin">
+          </label>
+          <label>퇴근 시간
+            <input type="time" id="f-checkout">
+          </label>
+        </div>
+        <div class="form-row">
+          <label class="checkbox-label">
+            <input type="checkbox" id="f-early-flag">
+            조출 여부
+          </label>
+          <label>조출 시간(분)
+            <input type="number" id="f-early-min" min="0" step="5" value="0">
+          </label>
+          <label>연장 근무(시간)
+            <input type="number" id="f-overtime" min="0" step="0.5" value="0">
+          </label>
+        </div>
+        <div class="form-row">
+          <label>비고
+            <input type="text" id="f-note" placeholder="선택 입력">
+          </label>
+        </div>
+        <div class="form-actions">
+          <button type="submit" id="submit-btn">저장</button>
+          <button type="button" id="cancel-edit-btn" class="secondary hidden">수정 취소</button>
+        </div>
+      </form>
+      <p class="hint">같은 직원의 같은 날짜에 저장하면 기존 기록을 덮어씁니다.</p>
+    </section>
+
+    <!-- 근태 기록 -->
+    <section id="records" class="tab-panel">
+      <h2>근태 기록</h2>
+      <div class="filter-row">
+        <label>월
+          <input type="month" id="filter-month">
+        </label>
         <label>직원
-          <select id="f-employee" required></select>
-        </label>
-        <label>날짜
-          <input type="date" id="f-date" required>
-        </label>
-        <label>근태 상태
-          <select id="f-status" required>
-            <option value="정상출근">정상출근</option>
-            <option value="지각">지각</option>
-            <option value="조퇴">조퇴</option>
-            <option value="결근">결근</option>
-            <option value="휴가">휴가</option>
-            <option value="재택근무">재택근무</option>
-            <option value="출장">출장</option>
+          <select id="filter-employee">
+            <option value="">전체</option>
           </select>
         </label>
+        <button type="button" id="filter-reset" class="secondary">필터 초기화</button>
+        <button type="button" id="export-btn">엑셀 내려받기</button>
       </div>
-      <div class="form-row">
-        <label>출근 시간
-          <input type="time" id="f-checkin">
-        </label>
-        <label>퇴근 시간
-          <input type="time" id="f-checkout">
-        </label>
+      <div class="table-wrap">
+        <table id="records-table">
+          <thead>
+            <tr>
+              <th>날짜</th>
+              <th>직원</th>
+              <th>상태</th>
+              <th>출근</th>
+              <th>퇴근</th>
+              <th>조출</th>
+              <th>연장(h)</th>
+              <th>비고</th>
+              <th>관리</th>
+            </tr>
+          </thead>
+          <tbody id="records-tbody"></tbody>
+        </table>
+        <p id="records-empty" class="empty-msg hidden">기록이 없습니다.</p>
       </div>
-      <div class="form-row">
-        <label class="checkbox-label">
-          <input type="checkbox" id="f-early-flag">
-          조출 여부
-        </label>
-        <label>조출 시간(분)
-          <input type="number" id="f-early-min" min="0" step="5" value="0">
-        </label>
-        <label>연장 근무(시간)
-          <input type="number" id="f-overtime" min="0" step="0.5" value="0">
-        </label>
-      </div>
-      <div class="form-row">
-        <label>비고
-          <input type="text" id="f-note" placeholder="선택 입력">
-        </label>
-      </div>
-      <div class="form-actions">
-        <button type="submit" id="submit-btn">저장</button>
-        <button type="button" id="cancel-edit-btn" class="secondary hidden">수정 취소</button>
-      </div>
-    </form>
-  </section>
+    </section>
 
-  <!-- 근태 기록 -->
-  <section id="records" class="tab-panel">
-    <h2>근태 기록</h2>
-    <div class="filter-row">
-      <label>월
-        <input type="month" id="filter-month">
-      </label>
-      <label>직원
-        <select id="filter-employee">
-          <option value="">전체</option>
-        </select>
-      </label>
-      <button type="button" id="filter-reset">필터 초기화</button>
-    </div>
-    <div class="table-wrap">
-      <table id="records-table">
-        <thead>
-          <tr>
-            <th>날짜</th>
-            <th>직원</th>
-            <th>상태</th>
-            <th>출근</th>
-            <th>퇴근</th>
-            <th>조출</th>
-            <th>연장(h)</th>
-            <th>비고</th>
-            <th>관리</th>
-          </tr>
-        </thead>
-        <tbody id="records-tbody"></tbody>
-      </table>
-      <p id="records-empty" class="empty-msg hidden">기록이 없습니다.</p>
-    </div>
-  </section>
-
-  <!-- 월별 집계 -->
-  <section id="summary" class="tab-panel">
-    <h2>월별 집계</h2>
-    <div class="filter-row">
-      <label>월
-        <input type="month" id="summary-month">
-      </label>
-    </div>
-    <div class="table-wrap">
-      <table id="summary-table">
-        <thead>
-          <tr>
-            <th>직원</th>
-            <th>근무일수</th>
-            <th>지각</th>
-            <th>조퇴</th>
-            <th>결근</th>
-            <th>휴가</th>
-            <th>조출 횟수</th>
-            <th>조출 총시간(분)</th>
-            <th>연장 총시간(h)</th>
-          </tr>
-        </thead>
-        <tbody id="summary-tbody"></tbody>
-      </table>
-      <p id="summary-empty" class="empty-msg hidden">해당 월의 기록이 없습니다.</p>
-    </div>
-  </section>
-
-  <!-- 직원 관리 -->
-  <section id="employees" class="tab-panel">
-    <h2>직원 관리</h2>
-    <form id="employee-form" class="employee-form">
-      <input type="hidden" id="emp-id">
-      <div class="form-row">
-        <label>이름
-          <input type="text" id="emp-name" required>
-        </label>
-        <label>부서
-          <input type="text" id="emp-dept">
-        </label>
-        <label>직급
-          <input type="text" id="emp-position">
+    <!-- 월별 집계 -->
+    <section id="summary" class="tab-panel">
+      <h2>월별 집계</h2>
+      <div class="filter-row">
+        <label>월
+          <input type="month" id="summary-month">
         </label>
       </div>
-      <div class="form-actions">
-        <button type="submit">저장</button>
-        <button type="button" id="emp-cancel-btn" class="secondary hidden">수정 취소</button>
+      <div class="table-wrap">
+        <table id="summary-table">
+          <thead>
+            <tr>
+              <th>직원</th>
+              <th>근무일수</th>
+              <th>지각</th>
+              <th>조퇴</th>
+              <th>결근</th>
+              <th>휴가</th>
+              <th>조출 횟수</th>
+              <th>조출 총시간(분)</th>
+              <th>연장 총시간(h)</th>
+            </tr>
+          </thead>
+          <tbody id="summary-tbody"></tbody>
+        </table>
+        <p id="summary-empty" class="empty-msg hidden">해당 월의 기록이 없습니다.</p>
       </div>
-    </form>
-    <div class="table-wrap">
-      <table id="employees-table">
-        <thead>
-          <tr>
-            <th>이름</th>
-            <th>부서</th>
-            <th>직급</th>
-            <th>관리</th>
-          </tr>
-        </thead>
-        <tbody id="employees-tbody"></tbody>
-      </table>
-      <p id="employees-empty" class="empty-msg hidden">등록된 직원이 없습니다. 먼저 직원을 등록해주세요.</p>
-    </div>
-  </section>
-</main>
+    </section>
 
+    <!-- 직원 관리 -->
+    <section id="employees" class="tab-panel">
+      <h2>직원 관리</h2>
+      <form id="employee-form" class="employee-form">
+        <input type="hidden" id="emp-id">
+        <div class="form-row">
+          <label>이름
+            <input type="text" id="emp-name" required>
+          </label>
+          <label>부서
+            <input type="text" id="emp-dept">
+          </label>
+          <label>직급
+            <input type="text" id="emp-position">
+          </label>
+        </div>
+        <div class="form-actions">
+          <button type="submit">저장</button>
+          <button type="button" id="emp-cancel-btn" class="secondary hidden">수정 취소</button>
+        </div>
+      </form>
+      <div class="table-wrap">
+        <table id="employees-table">
+          <thead>
+            <tr>
+              <th>이름</th>
+              <th>부서</th>
+              <th>직급</th>
+              <th>관리</th>
+            </tr>
+          </thead>
+          <tbody id="employees-tbody"></tbody>
+        </table>
+        <p id="employees-empty" class="empty-msg hidden">등록된 직원이 없습니다. 먼저 직원을 등록해주세요.</p>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.58.0/dist/umd/supabase.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="config.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
