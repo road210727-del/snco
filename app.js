@@ -1,11 +1,9 @@
 (() => {
-  const EMP_KEY = "attendance.employees";
-  const REC_KEY = "attendance.records";
+  const cfg = window.APP_CONFIG;
+  const db = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseKey);
   const STATUSES = ["정상출근", "지각", "조퇴", "결근", "휴가", "재택근무", "출장"];
 
   const $ = (id) => document.getElementById(id);
-  const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-
   const pad = (n) => String(n).padStart(2, "0");
   const currentMonth = () => {
     const d = new Date();
@@ -16,19 +14,11 @@
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   };
 
-  const load = (key) => {
-    try {
-      return JSON.parse(localStorage.getItem(key)) || [];
-    } catch {
-      return [];
-    }
-  };
-  const save = (key, data) => localStorage.setItem(key, JSON.stringify(data));
-
-  let employees = load(EMP_KEY);
-  let records = load(REC_KEY);
+  let employees = [];
+  let records = [];
 
   const empById = (id) => employees.find((e) => e.id === id);
+  const hhmm = (t) => (t ? String(t).slice(0, 5) : "");
 
   function escapeHtml(str) {
     return String(str).replace(/[&<>"']/g, (c) => ({
@@ -43,7 +33,116 @@
     el.classList.toggle("toast-error", isError);
     el.classList.remove("hidden");
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.add("hidden"), 3200);
+    toastTimer = setTimeout(() => el.classList.add("hidden"), 3600);
+  }
+
+  // ---------- 인증 ----------
+  let authMode = "login";
+  const domainText = cfg.allowedDomains.map((d) => `@${d}`).join(", ");
+
+  document.querySelectorAll(".auth-tab").forEach((tab) => {
+    tab.addEventListener("click", () => {
+      authMode = tab.dataset.mode;
+      document.querySelectorAll(".auth-tab").forEach((t) => t.classList.remove("active"));
+      tab.classList.add("active");
+      $("auth-submit").textContent = authMode === "login" ? "로그인" : "가입하기";
+      $("auth-password").setAttribute(
+        "autocomplete", authMode === "login" ? "current-password" : "new-password"
+      );
+      const hint = $("auth-hint");
+      hint.textContent = `${domainText} 이메일만 가입할 수 있습니다. 비밀번호는 8자 이상.`;
+      hint.classList.toggle("hidden", authMode !== "signup");
+      $("auth-msg").classList.add("hidden");
+    });
+  });
+
+  function showAuthMsg(text, isError = true) {
+    const el = $("auth-msg");
+    el.textContent = text;
+    el.classList.toggle("auth-msg-error", isError);
+    el.classList.remove("hidden");
+  }
+
+  $("auth-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const email = $("auth-email").value.trim().toLowerCase();
+    const password = $("auth-password").value;
+    const btn = $("auth-submit");
+    $("auth-msg").classList.add("hidden");
+
+    if (authMode === "signup") {
+      const domain = email.split("@")[1] || "";
+      if (!cfg.allowedDomains.includes(domain)) {
+        return showAuthMsg(`${domainText} 이메일만 가입할 수 있습니다.`);
+      }
+    }
+
+    btn.disabled = true;
+    btn.textContent = authMode === "login" ? "로그인 중..." : "가입 중...";
+
+    const { data, error } = authMode === "login"
+      ? await db.auth.signInWithPassword({ email, password })
+      : await db.auth.signUp({ email, password });
+
+    btn.disabled = false;
+    btn.textContent = authMode === "login" ? "로그인" : "가입하기";
+
+    if (error) {
+      const m = error.message || "";
+      if (m.includes("Invalid login")) {
+        showAuthMsg("이메일 또는 비밀번호가 올바르지 않습니다.");
+      } else if (m.includes("already registered") || m.includes("already been registered")) {
+        showAuthMsg("이미 가입된 이메일입니다. 로그인 탭에서 로그인해주세요.");
+      } else if (m.includes("허용되지 않은") || m.includes("Database error")) {
+        showAuthMsg(`${domainText} 이메일만 가입할 수 있습니다.`);
+      } else if (m.includes("Password should be")) {
+        showAuthMsg("비밀번호는 8자 이상이어야 합니다.");
+      } else {
+        showAuthMsg(`${authMode === "login" ? "로그인" : "가입"} 실패: ${m}`);
+      }
+      return;
+    }
+
+    if (authMode === "signup" && data.user && !data.session) {
+      showAuthMsg("가입 확인 메일을 보냈습니다. 메일함을 확인해주세요.", false);
+    }
+  });
+
+  $("logout-btn").addEventListener("click", () => db.auth.signOut());
+
+  db.auth.onAuthStateChange((_event, session) => {
+    if (session) {
+      $("auth-view").classList.add("hidden");
+      $("app-view").classList.remove("hidden");
+      $("user-email").textContent = session.user.email;
+      $("auth-password").value = "";
+      loadAll();
+    } else {
+      $("app-view").classList.add("hidden");
+      $("auth-view").classList.remove("hidden");
+      employees = [];
+      records = [];
+    }
+  });
+
+  // ---------- 데이터 로드 ----------
+  async function loadAll() {
+    const [empRes, recRes] = await Promise.all([
+      db.from("employees").select("*").order("name"),
+      db.from("attendance_records").select("*").order("work_date", { ascending: false }),
+    ]);
+    if (empRes.error) return toast(`직원 목록을 불러오지 못했습니다: ${empRes.error.message}`, true);
+    if (recRes.error) return toast(`근태 기록을 불러오지 못했습니다: ${recRes.error.message}`, true);
+
+    employees = empRes.data;
+    records = recRes.data;
+    renderAll();
+  }
+
+  function renderAll() {
+    renderEmployees();
+    renderRecords();
+    renderSummary();
   }
 
   // ---------- 탭 ----------
@@ -91,7 +190,7 @@
     renderEmployeeSelects();
   }
 
-  $("employees-tbody").addEventListener("click", (e) => {
+  $("employees-tbody").addEventListener("click", async (e) => {
     const editId = e.target.dataset.edit;
     const delId = e.target.dataset.del;
     if (editId) {
@@ -104,38 +203,34 @@
       window.scrollTo({ top: 0, behavior: "smooth" });
     } else if (delId) {
       const emp = empById(delId);
-      const related = records.filter((r) => r.employeeId === delId).length;
+      const related = records.filter((r) => r.employee_id === delId).length;
       const msg = related > 0
         ? `${emp.name} 님을 삭제하면 연결된 근태 기록 ${related}건도 함께 삭제됩니다. 계속할까요?`
         : `${emp.name} 님을 삭제할까요?`;
       if (!confirm(msg)) return;
-      employees = employees.filter((x) => x.id !== delId);
-      records = records.filter((r) => r.employeeId !== delId);
-      save(EMP_KEY, employees);
-      save(REC_KEY, records);
-      renderAll();
+      const { error } = await db.from("employees").delete().eq("id", delId);
+      if (error) return toast(`삭제 실패: ${error.message}`, true);
       toast("삭제했습니다.");
+      loadAll();
     }
   });
 
-  $("employee-form").addEventListener("submit", (e) => {
+  $("employee-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const id = $("emp-id").value;
-    const data = {
+    const payload = {
       name: $("emp-name").value.trim(),
       dept: $("emp-dept").value.trim(),
       position: $("emp-position").value.trim(),
     };
-    if (!data.name) return;
-    if (id) {
-      Object.assign(empById(id), data);
-    } else {
-      employees.push({ id: uid(), ...data });
-    }
-    save(EMP_KEY, employees);
-    resetEmployeeForm();
-    renderAll();
+    if (!payload.name) return;
+    const { error } = id
+      ? await db.from("employees").update(payload).eq("id", id)
+      : await db.from("employees").insert(payload);
+    if (error) return toast(`저장 실패: ${error.message}`, true);
     toast("저장했습니다.");
+    resetEmployeeForm();
+    loadAll();
   });
 
   $("emp-cancel-btn").addEventListener("click", resetEmployeeForm);
@@ -149,37 +244,33 @@
   // ---------- 근태 기록 ----------
   $("f-date").value = today();
 
-  $("record-form").addEventListener("submit", (e) => {
+  $("record-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     if (!$("f-employee").value) {
       return toast("직원을 먼저 등록하고 선택해주세요.", true);
     }
-    const data = {
-      employeeId: $("f-employee").value,
-      date: $("f-date").value,
+    const payload = {
+      employee_id: $("f-employee").value,
+      work_date: $("f-date").value,
       status: $("f-status").value,
-      checkIn: $("f-checkin").value,
-      checkOut: $("f-checkout").value,
-      earlyFlag: $("f-early-flag").checked,
-      earlyMinutes: Number($("f-early-min").value) || 0,
-      overtimeHours: Number($("f-overtime").value) || 0,
+      check_in: $("f-checkin").value || null,
+      check_out: $("f-checkout").value || null,
+      early_flag: $("f-early-flag").checked,
+      early_minutes: Number($("f-early-min").value) || 0,
+      overtime_hours: Number($("f-overtime").value) || 0,
       note: $("f-note").value.trim(),
     };
 
     const id = $("record-id").value;
-    if (id) {
-      Object.assign(records.find((r) => r.id === id), data);
-    } else {
-      const dup = records.find(
-        (r) => r.employeeId === data.employeeId && r.date === data.date
-      );
-      if (dup) Object.assign(dup, data);
-      else records.push({ id: uid(), ...data });
-    }
-    save(REC_KEY, records);
-    resetRecordForm();
-    renderAll();
+    const { error } = id
+      ? await db.from("attendance_records").update(payload).eq("id", id)
+      : await db.from("attendance_records")
+          .upsert(payload, { onConflict: "employee_id,work_date" });
+
+    if (error) return toast(`저장 실패: ${error.message}`, true);
     toast("저장했습니다.");
+    resetRecordForm();
+    loadAll();
   });
 
   $("cancel-edit-btn").addEventListener("click", resetRecordForm);
@@ -198,9 +289,9 @@
     const month = $("filter-month").value;
     const empId = $("filter-employee").value;
     return records
-      .filter((r) => (month ? r.date.startsWith(month) : true))
-      .filter((r) => (empId ? r.employeeId === empId : true))
-      .sort((a, b) => b.date.localeCompare(a.date));
+      .filter((r) => (month ? r.work_date.startsWith(month) : true))
+      .filter((r) => (empId ? r.employee_id === empId : true))
+      .sort((a, b) => b.work_date.localeCompare(a.work_date));
   }
 
   function renderRecords() {
@@ -208,16 +299,16 @@
     tbody.innerHTML = "";
     const rows = filteredRecords();
     rows.forEach((r) => {
-      const emp = empById(r.employeeId);
+      const emp = empById(r.employee_id);
       const tr = document.createElement("tr");
       tr.innerHTML = `
-        <td>${r.date}</td>
+        <td>${r.work_date}</td>
         <td>${emp ? escapeHtml(emp.name) : "(삭제됨)"}</td>
         <td><span class="status-badge status-${r.status}">${r.status}</span></td>
-        <td>${r.checkIn || "-"}</td>
-        <td>${r.checkOut || "-"}</td>
-        <td>${r.earlyFlag ? `예 (${r.earlyMinutes}분)` : "-"}</td>
-        <td>${r.overtimeHours || 0}</td>
+        <td>${hhmm(r.check_in) || "-"}</td>
+        <td>${hhmm(r.check_out) || "-"}</td>
+        <td>${r.early_flag ? `예 (${r.early_minutes}분)` : "-"}</td>
+        <td>${Number(r.overtime_hours) || 0}</td>
         <td>${escapeHtml(r.note || "-")}</td>
         <td class="row-actions">
           <button type="button" data-edit="${r.id}">수정</button>
@@ -228,20 +319,20 @@
     $("records-empty").classList.toggle("hidden", rows.length > 0);
   }
 
-  $("records-tbody").addEventListener("click", (e) => {
+  $("records-tbody").addEventListener("click", async (e) => {
     const editId = e.target.dataset.edit;
     const delId = e.target.dataset.del;
     if (editId) {
       const r = records.find((x) => x.id === editId);
       $("record-id").value = r.id;
-      $("f-employee").value = r.employeeId;
-      $("f-date").value = r.date;
+      $("f-employee").value = r.employee_id;
+      $("f-date").value = r.work_date;
       $("f-status").value = r.status;
-      $("f-checkin").value = r.checkIn || "";
-      $("f-checkout").value = r.checkOut || "";
-      $("f-early-flag").checked = r.earlyFlag;
-      $("f-early-min").value = r.earlyMinutes || 0;
-      $("f-overtime").value = r.overtimeHours || 0;
+      $("f-checkin").value = hhmm(r.check_in);
+      $("f-checkout").value = hhmm(r.check_out);
+      $("f-early-flag").checked = r.early_flag;
+      $("f-early-min").value = r.early_minutes || 0;
+      $("f-overtime").value = Number(r.overtime_hours) || 0;
       $("f-note").value = r.note || "";
       $("cancel-edit-btn").classList.remove("hidden");
       $("submit-btn").textContent = "수정 저장";
@@ -249,10 +340,10 @@
       window.scrollTo({ top: 0, behavior: "smooth" });
     } else if (delId) {
       if (!confirm("이 근태 기록을 삭제할까요?")) return;
-      records = records.filter((x) => x.id !== delId);
-      save(REC_KEY, records);
-      renderAll();
+      const { error } = await db.from("attendance_records").delete().eq("id", delId);
+      if (error) return toast(`삭제 실패: ${error.message}`, true);
       toast("삭제했습니다.");
+      loadAll();
     }
   });
 
@@ -264,9 +355,14 @@
     renderRecords();
   });
 
+  $("refresh-btn").addEventListener("click", async () => {
+    await loadAll();
+    toast("최신 내용을 불러왔습니다.");
+  });
+
   // ---------- 월별 집계 ----------
   function buildSummary(month) {
-    const monthRecords = records.filter((r) => r.date.startsWith(month));
+    const monthRecords = records.filter((r) => r.work_date.startsWith(month));
     const stats = new Map();
     employees.forEach((e) => stats.set(e.id, {
       name: e.name, dept: e.dept || "", position: e.position || "",
@@ -275,18 +371,18 @@
     }));
 
     monthRecords.forEach((r) => {
-      const s = stats.get(r.employeeId);
+      const s = stats.get(r.employee_id);
       if (!s) return;
       if (!["결근", "휴가"].includes(r.status)) s.workDays += 1;
       if (r.status === "지각") s.late += 1;
       if (r.status === "조퇴") s.earlyLeave += 1;
       if (r.status === "결근") s.absence += 1;
       if (r.status === "휴가") s.vacation += 1;
-      if (r.earlyFlag) {
+      if (r.early_flag) {
         s.earlyCount += 1;
-        s.earlyMinutes += r.earlyMinutes || 0;
+        s.earlyMinutes += r.early_minutes || 0;
       }
-      s.overtimeHours += r.overtimeHours || 0;
+      s.overtimeHours += Number(r.overtime_hours) || 0;
     });
     return [...stats.values()];
   }
@@ -296,7 +392,6 @@
     $("summary-month").value = month;
     const tbody = $("summary-tbody");
     tbody.innerHTML = "";
-
     const rows = buildSummary(month);
     rows.forEach((s) => {
       const tr = document.createElement("tr");
@@ -317,56 +412,42 @@
 
   $("summary-month").addEventListener("change", renderSummary);
 
-  function renderAll() {
-    renderEmployees();
-    renderRecords();
-    renderSummary();
-  }
-
   // ---------- 엑셀 내려받기 ----------
   $("export-btn").addEventListener("click", () => {
     const rows = filteredRecords();
     if (rows.length === 0) return toast("내보낼 기록이 없습니다.", true);
-
     const month = $("filter-month").value;
 
     const recordSheet = rows
       .slice()
-      .sort((a, b) => a.date.localeCompare(b.date))
+      .sort((a, b) => a.work_date.localeCompare(b.work_date))
       .map((r) => {
-        const emp = empById(r.employeeId);
+        const emp = empById(r.employee_id);
         return {
-          "날짜": r.date,
+          "날짜": r.work_date,
           "직원": emp ? emp.name : "(삭제됨)",
           "부서": emp ? emp.dept || "" : "",
           "직급": emp ? emp.position || "" : "",
           "근태 상태": r.status,
-          "출근 시간": r.checkIn || "",
-          "퇴근 시간": r.checkOut || "",
-          "조출 여부": r.earlyFlag ? "예" : "아니오",
-          "조출 시간(분)": r.earlyMinutes || 0,
-          "연장 근무(시간)": r.overtimeHours || 0,
+          "출근 시간": hhmm(r.check_in),
+          "퇴근 시간": hhmm(r.check_out),
+          "조출 여부": r.early_flag ? "예" : "아니오",
+          "조출 시간(분)": r.early_minutes || 0,
+          "연장 근무(시간)": Number(r.overtime_hours) || 0,
           "비고": r.note || "",
         };
       });
 
     const summarySheet = buildSummary(month || currentMonth()).map((s) => ({
-      "직원": s.name,
-      "부서": s.dept,
-      "근무일수": s.workDays,
-      "지각": s.late,
-      "조퇴": s.earlyLeave,
-      "결근": s.absence,
-      "휴가": s.vacation,
-      "조출 횟수": s.earlyCount,
-      "조출 총시간(분)": s.earlyMinutes,
+      "직원": s.name, "부서": s.dept,
+      "근무일수": s.workDays, "지각": s.late, "조퇴": s.earlyLeave,
+      "결근": s.absence, "휴가": s.vacation,
+      "조출 횟수": s.earlyCount, "조출 총시간(분)": s.earlyMinutes,
       "연장 총시간(시간)": Math.round(s.overtimeHours * 100) / 100,
     }));
 
     const employeeSheet = employees.map((e) => ({
-      "이름": e.name,
-      "부서": e.dept || "",
-      "직급": e.position || "",
+      "이름": e.name, "부서": e.dept || "", "직급": e.position || "",
     }));
 
     const wb = XLSX.utils.book_new();
@@ -408,7 +489,6 @@
   function detectColumns(headers) {
     const map = {};
     const used = new Set();
-    // 정확히 일치하는 것을 먼저, 그다음 부분 일치
     for (const exact of [true, false]) {
       for (const [field, aliases] of Object.entries(COLUMN_ALIASES)) {
         if (map[field]) continue;
@@ -419,11 +499,7 @@
             const n = normalizeHeader(h);
             return exact ? n === a : n.includes(a);
           });
-          if (found) {
-            map[field] = found;
-            used.add(found);
-            break;
-          }
+          if (found) { map[field] = found; used.add(found); break; }
         }
       }
     }
@@ -445,18 +521,14 @@
 
   function parseTime(v) {
     if (v == null || v === "") return "";
-    if (v instanceof Date && !isNaN(v)) {
-      return `${pad(v.getHours())}:${pad(v.getMinutes())}`;
-    }
-    // 엑셀 시간은 0~1 사이 소수로 저장되는 경우가 있음
+    if (v instanceof Date && !isNaN(v)) return `${pad(v.getHours())}:${pad(v.getMinutes())}`;
     if (typeof v === "number") {
       if (v >= 0 && v < 1) {
         const total = Math.round(v * 24 * 60);
         return `${pad(Math.floor(total / 60) % 24)}:${pad(total % 60)}`;
       }
       const s4 = String(Math.trunc(v)).padStart(4, "0");
-      if (s4.length === 4) return `${s4.slice(0, 2)}:${s4.slice(2)}`;
-      return "";
+      return s4.length === 4 ? `${s4.slice(0, 2)}:${s4.slice(2)}` : "";
     }
     const s = String(v).trim();
     let m = s.match(/(\d{1,2})\s*:\s*(\d{2})/);
@@ -470,30 +542,26 @@
     if (v == null || v === "") return 0;
     if (typeof v === "number") return v;
     const s = String(v).trim();
-    // "1시간 30분" 형태
     const hm = s.match(/(\d+(?:\.\d+)?)\s*시간(?:\s*(\d+)\s*분)?/);
     if (hm) return Number(hm[1]) + (hm[2] ? Number(hm[2]) / 60 : 0);
     const onlyMin = s.match(/^(\d+(?:\.\d+)?)\s*분$/);
     if (onlyMin) return Number(onlyMin[1]) / 60;
-    const hhmm = s.match(/^(\d{1,2}):(\d{2})$/);
-    if (hhmm) return Number(hhmm[1]) + Number(hhmm[2]) / 60;
+    const hhmmM = s.match(/^(\d{1,2}):(\d{2})$/);
+    if (hhmmM) return Number(hhmmM[1]) + Number(hhmmM[2]) / 60;
     const n = parseFloat(s.replace(/[^\d.-]/g, ""));
     return isNaN(n) ? 0 : n;
   }
 
   function parseMinutes(v) {
     if (v == null || v === "") return 0;
-    if (typeof v === "number") {
-      if (v > 0 && v < 1) return Math.round(v * 24 * 60);
-      return Math.round(v);
-    }
+    if (typeof v === "number") return v > 0 && v < 1 ? Math.round(v * 24 * 60) : Math.round(v);
     const s = String(v).trim();
     const hm = s.match(/(\d+)\s*시간(?:\s*(\d+)\s*분)?/);
     if (hm) return Number(hm[1]) * 60 + (hm[2] ? Number(hm[2]) : 0);
     const onlyMin = s.match(/^(\d+)\s*분$/);
     if (onlyMin) return Number(onlyMin[1]);
-    const hhmm = s.match(/^(\d{1,2}):(\d{2})$/);
-    if (hhmm) return Number(hhmm[1]) * 60 + Number(hhmm[2]);
+    const hhmmM = s.match(/^(\d{1,2}):(\d{2})$/);
+    if (hhmmM) return Number(hhmmM[1]) * 60 + Number(hhmmM[2]);
     const n = parseFloat(s.replace(/[^\d.-]/g, ""));
     return isNaN(n) ? 0 : Math.round(n);
   }
@@ -527,9 +595,7 @@
     const reader = new FileReader();
     reader.onload = (ev) => {
       try {
-        workbook = XLSX.read(new Uint8Array(ev.target.result), {
-          type: "array", cellDates: true,
-        });
+        workbook = XLSX.read(new Uint8Array(ev.target.result), { type: "array", cellDates: true });
       } catch (err) {
         return toast(`엑셀 파일을 읽지 못했습니다: ${err.message}`, true);
       }
@@ -558,43 +624,32 @@
       return toast("시트가 비어 있습니다.", true);
     }
 
-    // 머리글 행 찾기: 이름/날짜 후보가 가장 많이 있는 행
-    let headerRow = 0;
-    let bestScore = -1;
+    let headerRow = 0, bestScore = -1;
     grid.slice(0, 10).forEach((row, i) => {
       const cells = row.map((c) => normalizeHeader(c || ""));
       let score = 0;
       Object.values(COLUMN_ALIASES).forEach((aliases) => {
         if (aliases.some((a) => cells.some((c) => c && c.includes(normalizeHeader(a))))) score += 1;
       });
-      if (score > bestScore) {
-        bestScore = score;
-        headerRow = i;
-      }
+      if (score > bestScore) { bestScore = score; headerRow = i; }
     });
 
-    const rowsJson = XLSX.utils.sheet_to_json(ws, {
-      range: headerRow, defval: "", blankrows: false,
-    });
+    const rowsJson = XLSX.utils.sheet_to_json(ws, { range: headerRow, defval: "", blankrows: false });
     if (rowsJson.length === 0) {
       $("import-result").classList.add("hidden");
       return toast("데이터 행을 찾지 못했습니다.", true);
     }
 
-    const headers = Object.keys(rowsJson[0]);
-    const colMap = detectColumns(headers);
+    const colMap = detectColumns(Object.keys(rowsJson[0]));
 
-    // 열 인식 결과 표시
     const mapTbody = $("mapping-tbody");
     mapTbody.innerHTML = "";
     Object.entries(LABELS).forEach(([field, label]) => {
       const tr = document.createElement("tr");
       const found = colMap[field];
-      tr.innerHTML = `
-        <td>${label}</td>
-        <td>${found
-          ? `<span class="ok">${escapeHtml(found)}</span>`
-          : '<span class="muted">인식 안 됨</span>'}</td>`;
+      tr.innerHTML = `<td>${label}</td><td>${found
+        ? `<span class="ok">${escapeHtml(found)}</span>`
+        : '<span class="muted">인식 안 됨</span>'}</td>`;
       mapTbody.appendChild(tr);
     });
 
@@ -602,7 +657,6 @@
     if (!colMap.name) warnings.push("<strong>이름</strong> 열을 찾지 못했습니다. 엑셀의 열 제목을 <code>이름</code> 또는 <code>성명</code>으로 바꿔주세요.");
     if (!colMap.date) warnings.push("<strong>날짜</strong> 열을 찾지 못했습니다. 열 제목을 <code>날짜</code> 또는 <code>일자</code>로 바꿔주세요.");
 
-    // 행 변환
     const parsed = [];
     let skippedNoName = 0, skippedNoDate = 0;
     rowsJson.forEach((row) => {
@@ -615,8 +669,6 @@
       const checkOut = colMap.checkOut ? parseTime(row[colMap.checkOut]) : "";
       const rawStatus = colMap.status ? normalizeStatus(row[colMap.status]) : null;
       const earlyMinutes = colMap.earlyMinutes ? parseMinutes(row[colMap.earlyMinutes]) : 0;
-      const overtimeHours = colMap.overtimeHours
-        ? Math.round(parseNumber(row[colMap.overtimeHours]) * 100) / 100 : 0;
 
       parsed.push({
         name, date,
@@ -627,12 +679,12 @@
         checkIn, checkOut,
         earlyFlag: earlyMinutes > 0,
         earlyMinutes,
-        overtimeHours,
+        overtimeHours: colMap.overtimeHours
+          ? Math.round(parseNumber(row[colMap.overtimeHours]) * 100) / 100 : 0,
         note: colMap.note ? String(row[colMap.note] ?? "").trim() : "",
       });
     });
 
-    // 같은 직원·날짜 중복은 마지막 행 우선
     const dedup = new Map();
     parsed.forEach((r) => dedup.set(`${r.name}|${r.date}`, r));
     const finalRows = [...dedup.values()];
@@ -651,12 +703,9 @@
       warnings.push(`명단에 없는 직원 ${newNames.length}명이 새로 추가됩니다: ${escapeHtml(newNames.slice(0, 10).join(", "))}${newNames.length > 10 ? " 외" : ""}`);
     }
 
-    const warnEl = $("import-warnings");
-    warnEl.innerHTML = warnings.length
-      ? `<ul class="warn-list">${warnings.map((w) => `<li>${w}</li>`).join("")}</ul>`
-      : "";
+    $("import-warnings").innerHTML = warnings.length
+      ? `<ul class="warn-list">${warnings.map((w) => `<li>${w}</li>`).join("")}</ul>` : "";
 
-    // 미리보기
     const previewTbody = $("preview-tbody");
     previewTbody.innerHTML = "";
     finalRows.slice(0, 10).forEach((r) => {
@@ -673,56 +722,66 @@
       previewTbody.appendChild(tr);
     });
     $("preview-count").textContent = finalRows.length
-      ? `총 ${finalRows.length}건 중 앞 ${Math.min(10, finalRows.length)}건`
-      : "";
+      ? `총 ${finalRows.length}건 중 앞 ${Math.min(10, finalRows.length)}건` : "";
 
     pendingRows = finalRows;
     $("apply-import-btn").disabled = finalRows.length === 0;
     $("import-result").classList.remove("hidden");
   }
 
-  $("apply-import-btn").addEventListener("click", () => {
+  $("apply-import-btn").addEventListener("click", async () => {
     if (!pendingRows || pendingRows.length === 0) return;
+    const btn = $("apply-import-btn");
+    btn.disabled = true;
+    btn.textContent = "가져오는 중...";
 
-    let added = 0, updated = 0, newEmp = 0;
-    pendingRows.forEach((r) => {
-      let emp = employees.find((e) => e.name === r.name);
-      if (!emp) {
-        emp = { id: uid(), name: r.name, dept: r.dept, position: r.position };
-        employees.push(emp);
-        newEmp += 1;
-      } else {
-        if (r.dept && !emp.dept) emp.dept = r.dept;
-        if (r.position && !emp.position) emp.position = r.position;
+    try {
+      // 1) 명단에 없는 직원 먼저 추가
+      const byName = new Map(employees.map((e) => [e.name, e]));
+      const newOnes = [];
+      const seen = new Set();
+      pendingRows.forEach((r) => {
+        if (byName.has(r.name) || seen.has(r.name)) return;
+        seen.add(r.name);
+        newOnes.push({ name: r.name, dept: r.dept, position: r.position });
+      });
+
+      if (newOnes.length > 0) {
+        const { data, error } = await db.from("employees").insert(newOnes).select();
+        if (error) throw error;
+        data.forEach((e) => byName.set(e.name, e));
       }
 
-      const data = {
-        employeeId: emp.id,
-        date: r.date,
+      // 2) 근태 기록 upsert (같은 직원·날짜는 덮어쓰기)
+      const payload = pendingRows.map((r) => ({
+        employee_id: byName.get(r.name).id,
+        work_date: r.date,
         status: r.status,
-        checkIn: r.checkIn,
-        checkOut: r.checkOut,
-        earlyFlag: r.earlyFlag,
-        earlyMinutes: r.earlyMinutes,
-        overtimeHours: r.overtimeHours,
+        check_in: r.checkIn || null,
+        check_out: r.checkOut || null,
+        early_flag: r.earlyFlag,
+        early_minutes: r.earlyMinutes,
+        overtime_hours: r.overtimeHours,
         note: r.note,
-      };
-      const existing = records.find((x) => x.employeeId === emp.id && x.date === r.date);
-      if (existing) {
-        Object.assign(existing, data);
-        updated += 1;
-      } else {
-        records.push({ id: uid(), ...data });
-        added += 1;
-      }
-    });
+      }));
 
-    save(EMP_KEY, employees);
-    save(REC_KEY, records);
-    renderAll();
-    resetImport();
-    toast(`가져오기 완료 — 새 기록 ${added}건, 갱신 ${updated}건, 새 직원 ${newEmp}명`);
-    document.querySelector('[data-tab="records"]').click();
+      const CHUNK = 500;
+      for (let i = 0; i < payload.length; i += CHUNK) {
+        const { error } = await db.from("attendance_records")
+          .upsert(payload.slice(i, i + CHUNK), { onConflict: "employee_id,work_date" });
+        if (error) throw error;
+      }
+
+      await loadAll();
+      resetImport();
+      toast(`가져오기 완료 — 근태 ${payload.length}건, 새 직원 ${newOnes.length}명`);
+      document.querySelector('[data-tab="records"]').click();
+    } catch (err) {
+      toast(`가져오기 실패: ${err.message}`, true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "가져오기 적용";
+    }
   });
 
   $("cancel-import-btn").addEventListener("click", resetImport);
@@ -737,5 +796,5 @@
 
   // ---------- 초기화 ----------
   $("summary-month").value = currentMonth();
-  renderAll();
+  document.querySelector('.auth-tab[data-mode="login"]').classList.add("active");
 })();

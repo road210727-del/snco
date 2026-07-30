@@ -8,9 +8,38 @@
 </head>
 <body>
 
+<!-- 로그인 / 회원가입 -->
+<div id="auth-view" class="auth-view hidden">
+  <div class="auth-card">
+    <h1>근태현황표</h1>
+    <div class="auth-tabs">
+      <button type="button" class="auth-tab active" data-mode="login">로그인</button>
+      <button type="button" class="auth-tab" data-mode="signup">회원가입</button>
+    </div>
+
+    <form id="auth-form">
+      <label>회사 이메일
+        <input type="email" id="auth-email" autocomplete="username" required>
+      </label>
+      <label>비밀번호
+        <input type="password" id="auth-password" autocomplete="current-password"
+               minlength="8" required>
+      </label>
+      <p id="auth-hint" class="auth-hint hidden"></p>
+      <p id="auth-msg" class="auth-msg hidden"></p>
+      <button type="submit" id="auth-submit">로그인</button>
+    </form>
+  </div>
+</div>
+
+<div id="app-view" class="hidden">
 <header class="app-header">
   <div class="header-top">
     <h1>근태현황표</h1>
+    <div class="header-user">
+      <span id="user-email"></span>
+      <button type="button" id="logout-btn" class="secondary">로그아웃</button>
+    </div>
   </div>
   <nav class="tabs">
     <button class="tab-btn active" data-tab="daily">일별 입력</button>
@@ -92,9 +121,13 @@
         </select>
       </label>
       <button type="button" id="filter-reset" class="secondary">필터 초기화</button>
+      <button type="button" id="refresh-btn" class="secondary">새로고침</button>
       <button type="button" id="export-btn">엑셀 내려받기</button>
     </div>
-    <p class="hint">내려받은 엑셀에는 근태 기록 · 월별 집계 · 직원 명단 3개 시트가 들어갑니다.</p>
+    <p class="hint">
+      내려받은 엑셀에는 근태 기록 · 월별 집계 · 직원 명단 3개 시트가 들어갑니다.
+      다른 사람이 방금 입력한 내용이 안 보이면 <strong>새로고침</strong>을 눌러주세요.
+    </p>
     <div class="table-wrap">
       <table id="records-table">
         <thead>
@@ -239,10 +272,13 @@
     </div>
   </section>
 </main>
+</div>
 
 <div id="toast" class="toast hidden"></div>
 
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.58.0/dist/umd/supabase.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="config.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
