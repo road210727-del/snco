@@ -36,106 +36,84 @@
     toastTimer = setTimeout(() => el.classList.add("hidden"), 3600);
   }
 
-  // ---------- 인증 ----------
-  let authMode = "login";
-  const domainText = cfg.allowedDomains.map((d) => `@${d}`).join(", ");
+  // ---------- 접속 코드 ----------
+  const CODE_KEY = "attendance.accessCode";
+  let accessCode = localStorage.getItem(CODE_KEY) || "";
 
-  document.querySelectorAll(".auth-tab").forEach((tab) => {
-    tab.addEventListener("click", () => {
-      authMode = tab.dataset.mode;
-      document.querySelectorAll(".auth-tab").forEach((t) => t.classList.remove("active"));
-      tab.classList.add("active");
-      $("auth-submit").textContent = authMode === "login" ? "로그인" : "가입하기";
-      $("auth-password").setAttribute(
-        "autocomplete", authMode === "login" ? "current-password" : "new-password"
-      );
-      const hint = $("auth-hint");
-      hint.textContent = `${domainText} 이메일만 가입할 수 있습니다. 비밀번호는 8자 이상.`;
-      hint.classList.toggle("hidden", authMode !== "signup");
-      $("auth-msg").classList.add("hidden");
-    });
-  });
-
-  function showAuthMsg(text, isError = true) {
-    const el = $("auth-msg");
+  function showGateMsg(text, isError = true) {
+    const el = $("gate-msg");
     el.textContent = text;
     el.classList.toggle("auth-msg-error", isError);
     el.classList.remove("hidden");
   }
 
-  $("auth-form").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const email = $("auth-email").value.trim().toLowerCase();
-    const password = $("auth-password").value;
-    const btn = $("auth-submit");
-    $("auth-msg").classList.add("hidden");
+  function openApp() {
+    $("gate-view").classList.add("hidden");
+    $("app-view").classList.remove("hidden");
+    $("gate-code").value = "";
+    loadAll();
+  }
 
-    if (authMode === "signup") {
-      const domain = email.split("@")[1] || "";
-      if (!cfg.allowedDomains.includes(domain)) {
-        return showAuthMsg(`${domainText} 이메일만 가입할 수 있습니다.`);
-      }
-    }
+  function closeApp() {
+    $("app-view").classList.add("hidden");
+    $("gate-view").classList.remove("hidden");
+    employees = [];
+    records = [];
+  }
 
-    btn.disabled = true;
-    btn.textContent = authMode === "login" ? "로그인 중..." : "가입 중...";
-
-    const { data, error } = authMode === "login"
-      ? await db.auth.signInWithPassword({ email, password })
-      : await db.auth.signUp({ email, password });
-
-    btn.disabled = false;
-    btn.textContent = authMode === "login" ? "로그인" : "가입하기";
-
-    if (error) {
-      const m = error.message || "";
-      if (m.includes("Invalid login")) {
-        showAuthMsg("이메일 또는 비밀번호가 올바르지 않습니다.");
-      } else if (m.includes("already registered") || m.includes("already been registered")) {
-        showAuthMsg("이미 가입된 이메일입니다. 로그인 탭에서 로그인해주세요.");
-      } else if (m.includes("허용되지 않은") || m.includes("Database error")) {
-        showAuthMsg(`${domainText} 이메일만 가입할 수 있습니다.`);
-      } else if (m.includes("Password should be")) {
-        showAuthMsg("비밀번호는 8자 이상이어야 합니다.");
-      } else {
-        showAuthMsg(`${authMode === "login" ? "로그인" : "가입"} 실패: ${m}`);
-      }
-      return;
-    }
-
-    if (authMode === "signup" && data.user && !data.session) {
-      showAuthMsg("가입 확인 메일을 보냈습니다. 메일함을 확인해주세요.", false);
-    }
+  $("gate-show").addEventListener("change", (e) => {
+    $("gate-code").type = e.target.checked ? "text" : "password";
   });
 
-  $("logout-btn").addEventListener("click", () => db.auth.signOut());
+  $("gate-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const code = $("gate-code").value.trim();
+    const btn = $("gate-submit");
+    $("gate-msg").classList.add("hidden");
+    btn.disabled = true;
+    btn.textContent = "확인 중...";
 
-  db.auth.onAuthStateChange((_event, session) => {
-    if (session) {
-      $("auth-view").classList.add("hidden");
-      $("app-view").classList.remove("hidden");
-      $("user-email").textContent = session.user.email;
-      $("auth-password").value = "";
-      loadAll();
-    } else {
-      $("app-view").classList.add("hidden");
-      $("auth-view").classList.remove("hidden");
-      employees = [];
-      records = [];
-    }
+    const { data, error } = await db.rpc("check_code", { p_code: code });
+
+    btn.disabled = false;
+    btn.textContent = "들어가기";
+
+    if (error) return showGateMsg(`확인 실패: ${error.message}`);
+    if (!data) return showGateMsg("접속 코드가 올바르지 않습니다.");
+
+    accessCode = code;
+    localStorage.setItem(CODE_KEY, code);
+    openApp();
+  });
+
+  $("exit-btn").addEventListener("click", () => {
+    if (!confirm("이 기기에 기억된 접속 코드를 지울까요? 다음에 열 때 다시 입력해야 합니다.")) return;
+    localStorage.removeItem(CODE_KEY);
+    accessCode = "";
+    closeApp();
   });
 
   // ---------- 데이터 로드 ----------
   async function loadAll() {
     const [empRes, recRes] = await Promise.all([
-      db.from("employees").select("*").order("name"),
-      db.from("attendance_records").select("*").order("work_date", { ascending: false }),
+      db.rpc("list_employees", { p_code: accessCode }),
+      db.rpc("list_records", { p_code: accessCode }),
     ]);
-    if (empRes.error) return toast(`직원 목록을 불러오지 못했습니다: ${empRes.error.message}`, true);
-    if (recRes.error) return toast(`근태 기록을 불러오지 못했습니다: ${recRes.error.message}`, true);
 
-    employees = empRes.data;
-    records = recRes.data;
+    const failed = empRes.error || recRes.error;
+    if (failed) {
+      // 코드가 바뀌었거나 더 이상 유효하지 않은 경우
+      if (String(failed.message || "").includes("접속 코드")) {
+        localStorage.removeItem(CODE_KEY);
+        accessCode = "";
+        closeApp();
+        return showGateMsg("접속 코드가 변경되었습니다. 새 코드를 입력해주세요.");
+      }
+      return toast(`불러오기 실패: ${failed.message}`, true);
+    }
+
+    employees = empRes.data || [];
+    records = recRes.data || [];
     renderAll();
   }
 
@@ -208,7 +186,7 @@
         ? `${emp.name} 님을 삭제하면 연결된 근태 기록 ${related}건도 함께 삭제됩니다. 계속할까요?`
         : `${emp.name} 님을 삭제할까요?`;
       if (!confirm(msg)) return;
-      const { error } = await db.from("employees").delete().eq("id", delId);
+      const { error } = await db.rpc("delete_employee", { p_code: accessCode, p_id: delId });
       if (error) return toast(`삭제 실패: ${error.message}`, true);
       toast("삭제했습니다.");
       loadAll();
@@ -217,16 +195,15 @@
 
   $("employee-form").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const id = $("emp-id").value;
-    const payload = {
-      name: $("emp-name").value.trim(),
-      dept: $("emp-dept").value.trim(),
-      position: $("emp-position").value.trim(),
-    };
-    if (!payload.name) return;
-    const { error } = id
-      ? await db.from("employees").update(payload).eq("id", id)
-      : await db.from("employees").insert(payload);
+    const name = $("emp-name").value.trim();
+    if (!name) return;
+    const { error } = await db.rpc("save_employee", {
+      p_code: accessCode,
+      p_id: $("emp-id").value || null,
+      p_name: name,
+      p_dept: $("emp-dept").value.trim(),
+      p_position: $("emp-position").value.trim(),
+    });
     if (error) return toast(`저장 실패: ${error.message}`, true);
     toast("저장했습니다.");
     resetEmployeeForm();
@@ -249,23 +226,19 @@
     if (!$("f-employee").value) {
       return toast("직원을 먼저 등록하고 선택해주세요.", true);
     }
-    const payload = {
-      employee_id: $("f-employee").value,
-      work_date: $("f-date").value,
-      status: $("f-status").value,
-      check_in: $("f-checkin").value || null,
-      check_out: $("f-checkout").value || null,
-      early_flag: $("f-early-flag").checked,
-      early_minutes: Number($("f-early-min").value) || 0,
-      overtime_hours: Number($("f-overtime").value) || 0,
-      note: $("f-note").value.trim(),
-    };
-
-    const id = $("record-id").value;
-    const { error } = id
-      ? await db.from("attendance_records").update(payload).eq("id", id)
-      : await db.from("attendance_records")
-          .upsert(payload, { onConflict: "employee_id,work_date" });
+    const { error } = await db.rpc("save_record", {
+      p_code: accessCode,
+      p_id: $("record-id").value || null,
+      p_employee_id: $("f-employee").value,
+      p_work_date: $("f-date").value,
+      p_status: $("f-status").value,
+      p_check_in: $("f-checkin").value || null,
+      p_check_out: $("f-checkout").value || null,
+      p_early_flag: $("f-early-flag").checked,
+      p_early_minutes: Number($("f-early-min").value) || 0,
+      p_overtime_hours: Number($("f-overtime").value) || 0,
+      p_note: $("f-note").value.trim(),
+    });
 
     if (error) return toast(`저장 실패: ${error.message}`, true);
     toast("저장했습니다.");
@@ -340,7 +313,7 @@
       window.scrollTo({ top: 0, behavior: "smooth" });
     } else if (delId) {
       if (!confirm("이 근태 기록을 삭제할까요?")) return;
-      const { error } = await db.from("attendance_records").delete().eq("id", delId);
+      const { error } = await db.rpc("delete_record", { p_code: accessCode, p_id: delId });
       if (error) return toast(`삭제 실패: ${error.message}`, true);
       toast("삭제했습니다.");
       loadAll();
@@ -736,45 +709,24 @@
     btn.textContent = "가져오는 중...";
 
     try {
-      // 1) 명단에 없는 직원 먼저 추가
-      const byName = new Map(employees.map((e) => [e.name, e]));
-      const newOnes = [];
-      const seen = new Set();
-      pendingRows.forEach((r) => {
-        if (byName.has(r.name) || seen.has(r.name)) return;
-        seen.add(r.name);
-        newOnes.push({ name: r.name, dept: r.dept, position: r.position });
-      });
+      // 직원 추가와 근태 저장을 데이터베이스에서 한 번에 처리
+      let totalRecords = 0;
+      let totalNewEmp = 0;
+      const CHUNK = 300;
 
-      if (newOnes.length > 0) {
-        const { data, error } = await db.from("employees").insert(newOnes).select();
+      for (let i = 0; i < pendingRows.length; i += CHUNK) {
+        const { data, error } = await db.rpc("import_rows", {
+          p_code: accessCode,
+          p_rows: pendingRows.slice(i, i + CHUNK),
+        });
         if (error) throw error;
-        data.forEach((e) => byName.set(e.name, e));
-      }
-
-      // 2) 근태 기록 upsert (같은 직원·날짜는 덮어쓰기)
-      const payload = pendingRows.map((r) => ({
-        employee_id: byName.get(r.name).id,
-        work_date: r.date,
-        status: r.status,
-        check_in: r.checkIn || null,
-        check_out: r.checkOut || null,
-        early_flag: r.earlyFlag,
-        early_minutes: r.earlyMinutes,
-        overtime_hours: r.overtimeHours,
-        note: r.note,
-      }));
-
-      const CHUNK = 500;
-      for (let i = 0; i < payload.length; i += CHUNK) {
-        const { error } = await db.from("attendance_records")
-          .upsert(payload.slice(i, i + CHUNK), { onConflict: "employee_id,work_date" });
-        if (error) throw error;
+        totalRecords += data.records;
+        totalNewEmp += data.newEmployees;
       }
 
       await loadAll();
       resetImport();
-      toast(`가져오기 완료 — 근태 ${payload.length}건, 새 직원 ${newOnes.length}명`);
+      toast(`가져오기 완료 — 근태 ${totalRecords}건, 새 직원 ${totalNewEmp}명`);
       document.querySelector('[data-tab="records"]').click();
     } catch (err) {
       toast(`가져오기 실패: ${err.message}`, true);
@@ -796,5 +748,18 @@
 
   // ---------- 초기화 ----------
   $("summary-month").value = currentMonth();
-  document.querySelector('.auth-tab[data-mode="login"]').classList.add("active");
+
+  (async () => {
+    if (!accessCode) return closeApp();
+    // 기기에 기억된 코드가 아직 유효한지 확인
+    const { data, error } = await db.rpc("check_code", { p_code: accessCode });
+    if (error || !data) {
+      localStorage.removeItem(CODE_KEY);
+      accessCode = "";
+      closeApp();
+      if (error) showGateMsg(`서버에 연결하지 못했습니다: ${error.message}`);
+      return;
+    }
+    openApp();
+  })();
 })();
